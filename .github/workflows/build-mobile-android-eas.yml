@@ -1,0 +1,133 @@
+name: Build Mobile Android APK (EAS)
+
+# Builds an Android APK of apps/mobile using Expo's EAS Build service.
+# This mirrors how the APK for PR #2106 was produced in a previous Claude
+# session: the project is uploaded to api.expo.dev and the build is run
+# on Expo's servers. The download URL for the APK is printed at the end
+# of the Actions log and is also listed at
+# https://expo.dev/accounts/the-commit-company/projects/Raven/builds
+#
+# This workflow is manual-only (workflow_dispatch) so it doesn't burn EAS
+# credits on every push. Run it from the Actions tab → "Build Mobile
+# Android APK (EAS)" → Run workflow → pick branch and profile.
+#
+# Requirements:
+# - An EXPO_TOKEN repository secret. Create one at
+#   https://expo.dev/accounts/<account>/settings/access-tokens
+#   and add it under Settings → Secrets and variables → Actions →
+#   New repository secret. The token must belong to a user who is a
+#   member of the the-commit-company Expo organization (the Raven
+#   project owner declared in apps/mobile/app.json).
+# - The `preview` profile in apps/mobile/eas.json already has
+#   `distribution: "internal"`, which tells EAS to output an APK
+#   (not an AAB) signed with a managed internal keystore.
+#
+# Relationship to build-mobile-android.yml:
+# - build-mobile-android.yml runs `./gradlew assembleDebug` directly on
+#   the GitHub runner and produces a debug APK as a workflow artifact.
+#   It needs no secrets and works offline-of-EAS, but the APK is signed
+#   with the default Android debug keystore.
+# - This workflow runs `eas build` and produces a preview APK on Expo's
+#   servers, signed with the managed internal keystore that the previous
+#   PR #2106 APK was signed with. Use this one when you want the same
+#   artifact format as last time.
+
+on:
+  workflow_dispatch:
+    inputs:
+      profile:
+        description: 'EAS build profile'
+        required: true
+        default: preview
+        type: choice
+        options:
+          - development
+          - preview
+          - production
+      wait:
+        description: 'Wait for the build to finish and print the APK URL'
+        required: true
+        default: true
+        type: boolean
+
+jobs:
+  eas-android:
+    name: EAS Android (${{ inputs.profile }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    steps:
+      - name: Fail fast if EXPO_TOKEN is missing
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+        run: |
+          if [ -z "$EXPO_TOKEN" ]; then
+            echo "::error::EXPO_TOKEN repository secret is not set."
+            {
+              echo "## EXPO_TOKEN not configured"
+              echo ''
+              echo "Create an access token at:"
+              echo "https://expo.dev/accounts/<your-account>/settings/access-tokens"
+              echo ''
+              echo "Then add it to this repo under:"
+              echo "Settings → Secrets and variables → Actions → New repository secret"
+              echo "with the name EXPO_TOKEN."
+              echo ''
+              echo "The token must belong to a user who is a member of the"
+              echo "the-commit-company Expo organization."
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: yarn
+
+      - name: Setup Expo and EAS CLI
+        uses: expo/expo-github-action@v8
+        with:
+          eas-version: latest
+          token: ${{ secrets.EXPO_TOKEN }}
+
+      - name: Verify EAS auth
+        run: |
+          eas whoami || {
+            echo "::error::eas whoami failed — EXPO_TOKEN is invalid or expired."
+            exit 1
+          }
+
+      - name: Install workspace dependencies
+        run: yarn install --frozen-lockfile
+
+      - name: Trigger EAS build
+        working-directory: apps/mobile
+        run: |
+          set -e
+          WAIT_FLAG=""
+          if [ "${{ inputs.wait }}" != "true" ]; then
+            WAIT_FLAG="--no-wait"
+          fi
+
+          echo "Starting EAS build: platform=android profile=${{ inputs.profile }} wait=${{ inputs.wait }}"
+          eas build \
+            --platform android \
+            --profile "${{ inputs.profile }}" \
+            --non-interactive \
+            $WAIT_FLAG
+
+      - name: Link to Expo builds page
+        if: always()
+        run: |
+          {
+            echo "## EAS build triggered"
+            echo ''
+            echo "Profile: \`${{ inputs.profile }}\`"
+            echo ''
+            echo "Track this build and download the APK at:"
+            echo "https://expo.dev/accounts/the-commit-company/projects/Raven/builds"
+          } >> "$GITHUB_STEP_SUMMARY"
