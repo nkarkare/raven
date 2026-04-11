@@ -80,7 +80,39 @@ jobs:
 
       - name: Gradle assembleDebug
         working-directory: apps/mobile/android
-        run: ./gradlew assembleDebug --no-daemon --stacktrace
+        run: |
+          set +e
+          ./gradlew assembleDebug --no-daemon --stacktrace 2>&1 | tee /tmp/gradle.log
+          GRADLE_EXIT=${PIPESTATUS[0]}
+          echo "Gradle exit code: $GRADLE_EXIT"
+          exit $GRADLE_EXIT
+
+      - name: Surface gradle failure to run summary
+        if: failure()
+        run: |
+          {
+            echo "## Gradle output (tail 400 lines)"
+            echo ''
+            echo '```'
+            tail -400 /tmp/gradle.log 2>/dev/null || echo "(no gradle log captured)"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload gradle log on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gradle-log
+          path: /tmp/gradle.log
+          if-no-files-found: warn
+
+      - name: Upload app/build reports on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-build-reports
+          path: apps/mobile/android/app/build/reports/**
+          if-no-files-found: warn
 
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
