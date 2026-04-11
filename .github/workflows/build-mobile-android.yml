@@ -1,0 +1,91 @@
+name: Build Mobile Android APK
+
+# Builds a debug APK of apps/mobile on every push to a claude/** branch or on
+# manual dispatch. The resulting APK is uploaded as a workflow artifact so it
+# can be downloaded and sideloaded onto a test device without going through
+# the Play Store or an EAS build.
+#
+# Why debug and not release:
+# - assembleDebug uses the default debug keystore that ships with Android
+#   Studio, so the APK is installable on any device without release-signing
+#   secrets. This is the same APK the `expo run:android` dev flow produces.
+#
+# Why no EAS:
+# - raven is not set up with an EXPO_TOKEN secret and the aim here is a
+#   self-contained, no-secrets test build. Everything runs on the runner's
+#   preinstalled Android SDK + Java 17 + Node 20.
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - 'claude/**'
+    paths:
+      - 'apps/mobile/**'
+      - '.github/workflows/build-mobile-android.yml'
+
+jobs:
+  build-android-apk:
+    name: Build debug APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: yarn
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Print runner Android SDK location
+        run: |
+          echo "ANDROID_HOME=$ANDROID_HOME"
+          echo "ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT"
+          ls -la "$ANDROID_HOME" || true
+
+      - name: Install yarn workspace dependencies
+        run: yarn install --frozen-lockfile
+
+      - name: Expo prebuild (Android only)
+        working-directory: apps/mobile
+        run: npx expo prebuild --platform android --no-install --clean
+
+      - name: Show generated MainApplication source tree
+        working-directory: apps/mobile
+        run: |
+          find android/app/src/main/java -name MainApplication.kt -print -exec cat {} \;
+
+      - name: Upload generated MainApplication.kt for inspection
+        uses: actions/upload-artifact@v4
+        with:
+          name: MainApplication-kt
+          path: apps/mobile/android/app/src/main/java/**/MainApplication.kt
+          if-no-files-found: warn
+
+      - name: Upload generated AndroidManifest.xml for inspection
+        uses: actions/upload-artifact@v4
+        with:
+          name: AndroidManifest-xml
+          path: apps/mobile/android/app/src/main/AndroidManifest.xml
+          if-no-files-found: warn
+
+      - name: Gradle assembleDebug
+        working-directory: apps/mobile/android
+        run: ./gradlew assembleDebug --no-daemon --stacktrace
+
+      - name: Upload debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: raven-debug-apk
+          path: apps/mobile/android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 14
