@@ -24,42 +24,55 @@ const NotificationSetting = () => {
         })
     }, [])
 
-    const onToggle = useCallback((enabled: boolean) => {
-        if (enabled) {
-            messaging.requestPermission().then((authorizationStatus) => {
-                if (authorizationStatus !== AuthorizationStatus.AUTHORIZED && authorizationStatus !== AuthorizationStatus.EPHEMERAL) {
-                    throw new Error('User has not granted permission to receive notifications.')
+    const onToggle = useCallback(async (next: boolean) => {
+        if (next) {
+            try {
+                const authorizationStatus = await messaging.requestPermission()
+                if (
+                    authorizationStatus !== AuthorizationStatus.AUTHORIZED &&
+                    authorizationStatus !== AuthorizationStatus.PROVISIONAL &&
+                    authorizationStatus !== AuthorizationStatus.EPHEMERAL
+                ) {
+                    toast.error('Notification permission was not granted. Enable it from your device settings to receive messages.')
+                    setEnabled(false)
+                    return
                 }
-            }).then(() => {
-                messaging.getToken().then((token) => {
-                    if (token) {
-                        call.post('raven.api.notification.subscribe', {
-                            fcm_token: token,
-                            environment: 'Mobile',
-                            device_information: Device.deviceName
 
-                        }).then(() => {
-                            setEnabled(true)
-                        }).catch((error) => {
-                            toast.error('Failed to subscribe to push notifications.')
-                        })
-                    } else {
-                        toast.error('Failed to get token to subscribe.')
-                    }
+                const token = await messaging.getToken()
+                if (!token) {
+                    toast.error('Failed to get a push token to subscribe.')
+                    setEnabled(false)
+                    return
+                }
+
+                await call.post('raven.api.notification.subscribe', {
+                    fcm_token: token,
+                    environment: 'Mobile',
+                    device_information: Device.deviceName,
                 })
-            })
-        } else {
-            messaging.getToken().then((token) => {
-                if (token) {
-                    call.post('raven.api.notification.unsubscribe', {
-                        fcm_token: token
-                    })
-                }
-            })
 
-            setEnabled(false)
+                setEnabled(true)
+                toast.success('Push notifications enabled.')
+            } catch (error) {
+                toast.error('Failed to enable push notifications.')
+                setEnabled(false)
+            }
+            return
         }
-    }, [])
+
+        try {
+            const token = await messaging.getToken()
+            if (token) {
+                await call.post('raven.api.notification.unsubscribe', {
+                    fcm_token: token,
+                })
+            }
+            setEnabled(false)
+            toast.success('Push notifications disabled.')
+        } catch (error) {
+            toast.error('Failed to disable push notifications.')
+        }
+    }, [call])
 
     return (
         <View>
